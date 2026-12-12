@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FocusLite Shield
 // @namespace    https://xoatus.github.io/FocusLite/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Blocks Instagram Reels & Explore and YouTube Shorts. Syncs toggles and live stats with FocusLite Hub locally on your device.
 // @author       FocusLite
 // @match        https://www.instagram.com/*
@@ -23,10 +23,24 @@
 (function focusLiteShield() {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const STORE_KEY = 'focuslite_shared_state_v1';
   const STYLE_ID = 'focuslite-shield-style';
   const TOAST_ID = 'focuslite-shield-toast';
+
+  const INSTAGRAM_AUTH_PREFIXES = [
+    '/accounts/',
+    '/challenge/',
+    '/two_factor',
+    '/consent/',
+    '/oauth/',
+    '/session/',
+  ];
+
+  function isInstagramAuthPath(pathname) {
+    const p = pathname || '/';
+    return INSTAGRAM_AUTH_PREFIXES.some((prefix) => p.startsWith(prefix));
+  }
 
   const DEFAULT_SETTINGS = {
     masterEnabled: true,
@@ -154,8 +168,11 @@
     const ig = settings.instagram;
     const path = pathname || '/';
 
+    // Never interfere with login, 2FA, checkpoints, or consent flows
+    if (isInstagramAuthPath(path)) return null;
+
     if (ig.directOnly) {
-      const allowedDirect = path.startsWith('/direct') || path.startsWith('/accounts');
+      const allowedDirect = path.startsWith('/direct');
       if (!allowedDirect) {
         return {
           redirectTo: '/direct/inbox/',
@@ -235,8 +252,8 @@
     return null;
   }
 
-  function buildInstagramCss(settings) {
-    if (!isShieldActive(settings)) return '';
+  function buildInstagramCss(settings, pathname = '/') {
+    if (!isShieldActive(settings) || isInstagramAuthPath(pathname)) return '';
     const ig = settings.instagram;
     const rules = ['[data-focuslite-hidden="true"] { display: none !important; }'];
 
@@ -244,12 +261,7 @@
       rules.push(`
         a[href="/reels/"],
         a[href="/reels"],
-        a[href^="/reels/"],
-        div:has(> a[href="/reels/"]),
-        div:has(> span > a[href="/reels/"]),
-        svg[aria-label="Reels"],
-        svg[aria-label="Рилсы"],
-        svg[aria-label="Видео Reels"] {
+        a[href^="/reels/"] {
           display: none !important;
         }
       `);
@@ -259,10 +271,7 @@
       rules.push(`
         a[href="/explore/"],
         a[href="/explore"],
-        a[href^="/explore/"],
-        div:has(> a[href="/explore/"]),
-        svg[aria-label="Explore"],
-        svg[aria-label="Интересное"] {
+        a[href^="/explore/"] {
           display: none !important;
         }
       `);
@@ -270,9 +279,7 @@
 
     if (ig.directOnly) {
       rules.push(`
-        a[href="/"][role="link"],
-        svg[aria-label="Home"],
-        svg[aria-label="Главная"] {
+        a[href="/"][role="link"] {
           display: none !important;
         }
       `);
@@ -516,7 +523,11 @@
 
   function enforceRules() {
     if (isInstagram) {
-      applyStyle(buildInstagramCss(activeState.settings));
+      applyStyle(buildInstagramCss(activeState.settings, window.location.pathname));
+      if (isInstagramAuthPath(window.location.pathname)) {
+        setScrollLock(false);
+        return;
+      }
       const decision = decideInstagramNavigation(window.location.pathname, activeState.settings);
       if (decision?.lockScrollOnly) {
         setScrollLock(true);
@@ -581,10 +592,15 @@
     activeState = await readSharedState();
     enforceRules();
 
-    // Observe dynamic SPA updates
+    // Observe dynamic SPA updates with debounce so React login/forms stay responsive
+    let observeTimer = null;
     const observer = new MutationObserver(() => {
-      if (isInstagram) filterInstagramSuggestedPosts();
-      enforceRules();
+      if (observeTimer) return;
+      observeTimer = setTimeout(() => {
+        observeTimer = null;
+        if (isInstagram) filterInstagramSuggestedPosts();
+        enforceRules();
+      }, 150);
     });
 
     const startObserver = () => {

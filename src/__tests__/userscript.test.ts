@@ -13,7 +13,7 @@ interface UserscriptExports {
     pathname: string,
     settings: typeof DEFAULT_SETTINGS,
   ) => { redirectTo?: string; blockType?: string | null } | null;
-  buildInstagramCss: (settings: typeof DEFAULT_SETTINGS) => string;
+  buildInstagramCss: (settings: typeof DEFAULT_SETTINGS, pathname?: string) => string;
   buildYouTubeCss: (settings: typeof DEFAULT_SETTINGS) => string;
   isShieldActive: (settings: typeof DEFAULT_SETTINGS) => boolean;
 }
@@ -91,6 +91,16 @@ describe('focuslite.user.js rule engine', () => {
       redirectTo: '/watch?v=dQw4w9WgXcQ',
       blockType: 'shorts',
     });
+  });
+
+  it('never touches Instagram login, challenge, or 2FA pages', () => {
+    const directMode = structuredClone(DEFAULT_SETTINGS);
+    directMode.instagram.directOnly = true;
+
+    for (const authPath of ['/accounts/login/', '/challenge/123/', '/two_factor/']) {
+      expect(engine.decideInstagramNavigation(authPath, directMode)).toBeNull();
+      expect(engine.buildInstagramCss(directMode, authPath)).toBe('');
+    }
   });
 
   it('disables CSS and redirects when shield is paused', () => {
